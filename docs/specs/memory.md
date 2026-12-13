@@ -42,7 +42,7 @@ Other entry points:
 
 - `set_preference setting=learning value=on|off` → `Memory.pause(!on)` (`PhoneMcp.kt`).
 - Memory screen: `MainActivity.forget(item)` → `Memory.forget(id)`; `setLearning(on)` → `Memory.pause(!on)`.
-- `PhoneNews.follow`: a newly followed topic is remembered as a told memory in `INTERESTS`.
+- `PhoneNews.follow`: a newly followed topic is remembered in `INTERESTS`, as told unless the turn read third-party content (`Guard.heardOthers`, the rule of `remember`).
 - ZeroClaw native tool for the owner agent: `memory_recall` only (in `AssistantService.NATIVE_TOOLS`,
   read only). `memory_store` and `memory_forget` are not allowed: every write goes through `remember`
   and `forget`, under the policy ([ADR-0034](../adr/0034-memory-written-only-through-the-policy.md)).
@@ -93,8 +93,9 @@ English) over `Commands.normalize(text)`; most hits wins, ties to the earlier ar
 An explicit `area` argument wins over the guess (`Area.named`: an enum name in any case, or the
 lexicon's words for mood). Labels come from string resources.
 
-**Depth** (`Memory.depth`): score = 2 per told + 1 per inferred item in the area (conversation items
-count as inferred). `0` NONE, `< 5` LITTLE, `< 12` SOME, else WELL.
+**Depth** (`Memory.depth`): score = 2 per told + 1 per inferred item in the area; conversation
+threads are not counted (they are about what was talked about, not about the owner); `profile()`
+counts the same items. `0` NONE, `< 5` LITTLE, `< 12` SOME, else WELL.
 
 **`remember`**:
 1. Trim, drop a trailing `.`; empty → nothing. Learning paused → nothing saved. A `conversation`

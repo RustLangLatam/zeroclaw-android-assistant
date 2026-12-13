@@ -104,7 +104,8 @@ object Memory {
     }
 
     fun depth(area: Area, list: List<Item> = items): Depth {
-        val score = list.filter { it.area == area }.sumOf { if (it.confirmed) 2 else 1 }
+        // Conversation threads (what was talked about, what is pending) say nothing about the owner: not counted.
+        val score = list.filter { it.area == area && !it.conversation }.sumOf { if (it.confirmed) 2 else 1 }
         return when {
             score == 0 -> Depth.NONE
             score < 5 -> Depth.LITTLE
@@ -319,7 +320,7 @@ object Memory {
      */
     fun profile(list: List<Item> = items): String {
         val lines = Area.KNOWN.joinToString("\n") { a ->
-            val mine = list.filter { it.area == a }
+            val mine = list.filter { it.area == a && !it.conversation }
             val facts = mine.count { it.confirmed }
             "- ${a.label}: ${depth(a, list).label} ($facts told, ${mine.size - facts} inferred)"
         }

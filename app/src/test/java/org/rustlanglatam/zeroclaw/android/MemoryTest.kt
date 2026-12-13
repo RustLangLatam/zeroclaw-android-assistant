@@ -233,4 +233,13 @@ class MemoryTest {
         assertEquals("Me mudé a Bogotá", item.from)
         assertEquals(item, Memory.fromStore(item.key, Memory.content(item), Memory.category(item), item.at))
     }
+
+    @Test
+    fun conversationThreadsDoNotCountTowardDepth() {
+        repeat(6) { Memory.remember("Hablamos del proyecto de trabajo número $it", confirmed = false, conversation = true, area = Memory.Area.WORK) }
+        assertEquals(Memory.Depth.NONE, Memory.depth(Memory.Area.WORK))
+        Memory.remember("Trabaja en un banco", confirmed = true, area = Memory.Area.WORK)
+        assertEquals(Memory.Depth.LITTLE, Memory.depth(Memory.Area.WORK))
+        assertTrue(Memory.profile(), "(1 told, 0 inferred)" in Memory.profile())
+    }
 }
