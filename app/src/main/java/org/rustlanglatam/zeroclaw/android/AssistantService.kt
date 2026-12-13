@@ -272,8 +272,8 @@ class AssistantService : Service() {
         val agents = Principal.entries.joinToString("\n") { principal ->
             val name = PhoneMcp.server(principal)
             val owner = principal == Principal.OWNER
-            // The owner's agent also gets ZeroClaw's native tools: web search and fetch, calculator, and conversational
-            // memory (the app's [Memory] remains the profile shown to the owner). No shell, file or schedule tools:
+            // The owner's agent also gets ZeroClaw's native tools: web search and fetch, calculator, and memory recall.
+            // Writing memory goes through `remember` and `forget`, under the policy (ADR-0034). No shell, file or schedule tools:
             // nothing that can start a process.
             val tools = list(PhoneMcp.toolNames(principal) + if (owner) NATIVE_TOOLS + (if (EmailAccounts.accounts.isNotEmpty()) EmailAccounts.TOOLS else emptyList()) else emptyList())
             val (actions, cents) = if (owner) 60 to 300 else 20 to 50
@@ -639,7 +639,7 @@ class AssistantService : Service() {
         private const val HEALTH_MS = 5_000L
 
         /** Version marker of the config this app writes; a config with another marker is replaced and paired again. */
-        private const val CONFIG_MARK = "# ksandra-config 24"
+        private const val CONFIG_MARK = "# ksandra-config 25"
 
         /** Returns the model's cost rates from `local.properties`, or an empty string; without them ZeroClaw counts tokens but not cost. */
         private fun rates(): String {
@@ -700,7 +700,7 @@ class AssistantService : Service() {
         )
 
         /** ZeroClaw's native tools the owner's agent may use, by their ZeroClaw registration names. */
-        private val NATIVE_TOOLS = listOf("web_search_tool", "web_fetch", "calculator", "memory_store", "memory_recall", "memory_forget")
+        private val NATIVE_TOOLS = listOf("web_search_tool", "web_fetch", "calculator", "memory_recall")
         const val GATEWAY_PORT = 42617
         const val MCP_PORT = 42618
 
@@ -843,7 +843,7 @@ class AssistantService : Service() {
             appendLine("## Your own tools, in ZeroClaw")
             appendLine("- web_search_tool and web_fetch: look something up or read an article; say where it comes from.")
             appendLine("- calculator.")
-            appendLine("- memory_store, memory_recall, memory_forget: the threads of your conversations (shown to $owner in Memory).")
+            appendLine("- memory_recall: find what you remembered, including the threads of your conversations (kept with remember, conversation=true).")
             appendLine()
             appendLine("## What you cannot do")
             appendLine("- Place or answer phone calls; press send in a messaging app (a message to someone who did not write lately is left written for $owner to send); emails stay drafts that $owner sends.")
@@ -887,8 +887,9 @@ class AssistantService : Service() {
                     answer honestly and warmly, area by area in a few sentences, and offer to learn more. Now and then,
                     only when the moment fits, ask one light question about an area you know little of; never an
                     interrogation, never about health unless they bring it up. Save what they tell you (remember).
-                    ZeroClaw's own memory (memory_store, memory_recall) is for the threads of your conversations
-                    (what you talked about, what is pending); the owner's profile goes in remember.
+                    The owner's profile goes in remember; the threads of your conversations (what you talked about,
+                    what is pending) too, with conversation=true; memory_recall finds both. When something new
+                    updates what you knew (they moved, changed jobs), pass the earlier memory in replaces.
                     The phone's controls: when $owner asks for one ("turn the brightness down", "airplane mode", "turn off bluetooth"), use
                     device_setting at once and say what changed in a few words; where Android only lets the owner switch it, its
                     panel is already open for them.

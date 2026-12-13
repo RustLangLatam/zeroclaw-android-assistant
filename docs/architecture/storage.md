@@ -96,8 +96,9 @@ it is not deleted. `auto_save = false` and `memory_recall_limit = 0` keep third 
 
 The owner's profile lives in the owner agent's memory in ZeroClaw
 ([ADR-0013](../adr/0013-memory-in-zeroclaw-with-phone-copy.md)). Each fact is stored under
-`profile-<id>`, with category `profile:<area>:<told|inferred>`. What the agent stores itself with
-ZeroClaw's `memory_store` appears in Memory as inferred, from a conversation. The phone keeps a
+`profile-<id>`, with category `profile:<area>:<told|inferred>`. Conversation threads the agent keeps
+(`remember` with `conversation=true`, category `conversation`) appear in Memory as inferred, from a
+conversation. The phone keeps a
 sealed copy (`memory.json`) to show it at once and offline.
 
 ```mermaid

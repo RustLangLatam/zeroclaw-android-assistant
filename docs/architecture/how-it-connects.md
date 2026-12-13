@@ -33,7 +33,7 @@ start in a process it:
 4. on a thread, waits up to 20 s for `PhoneMcp` to listen; if the port cannot be opened, the daemon
    is not started ([ADR-0020](../adr/0020-fail-closed-daemon-start.md));
 5. under `supervise` (restart with backoff from 2 s to 60 s): rewrites `config.toml` when it is
-   missing, its version mark (`# ksandra-config 20`, kept in prefs) differs, or it lacks an agent,
+   missing, its version mark (`# ksandra-config 25`, kept in prefs) differs, or it lacks an agent,
    a tool name or the current email channels, dropping the saved token when it does; injects this
    process's MCP keys (`Loopback.withKeys`); writes the persona files; kills any daemon left by an
    earlier process (`stopStale`); starts the daemon; waits up to 60 s until the process is alive, its
@@ -190,8 +190,8 @@ Owner tools (`PhoneMcp.TOOLS`), by area:
 Third-party tools: `take_message`, `availability`. Offline tools: `remind`, `list_reminders`,
 `create_alarm`, `next_alarm`, `list_events`, `open_app`.
 
-The owner agent also has ZeroClaw's native `web_search_tool`, `web_fetch`, `calculator`,
-`memory_store`, `memory_recall` and `memory_forget`, plus `email_search` and `email_read` when an
+The owner agent also has ZeroClaw's native `web_search_tool`, `web_fetch`, `calculator` and
+`memory_recall` (memory is written only through `remember` and `forget`, ADR-0034), plus `email_search` and `email_read` when an
 email account is connected. These run inside ZeroClaw and do not pass through the app's policy
 (see [security.md](security.md#zeroclaws-approvals-and-the-apps-policy)).
 

@@ -114,7 +114,7 @@ it is extracted; downloaded for `v0.8.5` and checked by SHA-256 in `app/build.gr
 
 ### config.toml (`initialConfig()`)
 
-- First line `CONFIG_MARK = "# ksandra-config 20"` (ZeroClaw drops comments when it saves; the mark
+- First line `CONFIG_MARK = "# ksandra-config 25"` (ZeroClaw drops comments when it saves; the mark
   that counts is in the prefs), then `schema_version = 3`.
 - `[secrets] encrypt = false` ([ADR-0004](../adr/0004-secrets-encryption-off.md)); `[mcp] enabled = true`;
   `[memory] auto_save = false`, `embedding_provider = "none"`.
@@ -157,7 +157,7 @@ it is extracted; downloaded for `v0.8.5` and checked by SHA-256 in `app/build.gr
   whether or not a local model is configured.
 - One `[channels.email.<alias>]` per connected account in observer mode (`EmailAccounts.config`, see [email.md](email.md)).
 
-`NATIVE_TOOLS = web_search_tool, web_fetch, calculator, memory_store, memory_recall, memory_forget`.
+`NATIVE_TOOLS = web_search_tool, web_fetch, calculator, memory_recall` (no `memory_store` or `memory_forget`: [ADR-0034](../adr/0034-memory-written-only-through-the-policy.md)).
 MCP tool names are `<server>__<tool>` (`PhoneMcp.toolNames`). No shell, file or cron tools for any agent.
 
 ### Workspace files (`writeIdentity`)

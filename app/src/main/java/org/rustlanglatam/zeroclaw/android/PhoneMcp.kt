@@ -958,10 +958,14 @@ class PhoneMcp(private val context: Context, private val port: Int) {
                 val fact = args.optString("text")
                 // `confirmed` is a model claim: it is ignored in a turn that has read third-party content, which could have
                 // injected it (e.g. an email asking to remember something). Every stored memory is shown to the owner.
-                val claimed = args.optBoolean("confirmed", false)
+                val conversation = args.optBoolean("conversation", false)
+                val claimed = args.optBoolean("confirmed", false) && !conversation
                 val told = claimed && !Guard.heardOthers
                 Guard.gated(principal, Capability.MEMORY, Policy.OWNER_TARGET, Act.remember(fact)) {
-                    Memory.remember(fact, told, area = Memory.Area.named(args.optString("area")), on = Empathy.Moments.day(args.optString("date"))).also {
+                    Memory.remember(
+                        fact, told, area = Memory.Area.named(args.optString("area")), on = Empathy.Moments.day(args.optString("date")),
+                        replaces = args.optString("replaces").ifBlank { null }, conversation = conversation,
+                    ).also {
                         if (told) Guard.onNotify(t(R.string.phonemcp_i_ll_remember_x, fact))
                     } + if (claimed && !told) " Kept as inferred, not as something the owner said: this turn read other people's words. Ask the owner to confirm it." else ""
                 }
@@ -1566,8 +1570,12 @@ class PhoneMcp(private val context: Context, private val port: Int) {
                     "confirmed=true when the owner said it, false when you inferred it from what they do. One short sentence, in their language. " +
                     "area: personal, people, work, health, tastes, routines, interests, goals, places, or mood (how they feel today: " +
                     "tired, worried, happy; kept two weeks). date: the day it is about, MM-DD every year (a birthday) or YYYY-MM-DD once. " +
-                    "Never passwords, health or money details unless they ask.",
-                    listOf("text", "confirmed"), "text" to "string", "confirmed" to "boolean", "area" to "string", "date" to "string"),
+                    "replaces: when this updates something you remembered before (they moved, changed jobs), the earlier memory's words, " +
+                    "so the old one is forgotten (something the owner told you is only replaced by something they tell you). " +
+                    "conversation=true for a thread of your conversations instead (what you talked about, what is pending); " +
+                    "memory_recall finds those. Never passwords, health or money details unless they ask.",
+                    listOf("text", "confirmed"), "text" to "string", "confirmed" to "boolean", "area" to "string", "date" to "string",
+                    "replaces" to "string", "conversation" to "boolean"),
                 tool("forget", "Forget what you remember about something, when the owner asks or corrects you.", listOf("text"), "text" to "string"),
                 tool("device_setting", "Change one of the phone's controls when the owner asks (\"turn the brightness down\", \"airplane mode\", " +
                     "\"turn off bluetooth\", \"volume up\", \"turn on the flashlight\"). setting: brightness, volume, ringer, flashlight, " +

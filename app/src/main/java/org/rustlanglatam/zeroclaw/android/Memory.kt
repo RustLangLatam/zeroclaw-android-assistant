@@ -15,8 +15,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 object Memory {
 
     /**
-     * One memory. [key] is its key in ZeroClaw; [conversation] is `true` when the agent stored it itself during a
-     * conversation (`memory_store`), which is treated as inferred.
+     * One memory. [key] is its key in ZeroClaw; [conversation] is `true` for a thread of a conversation (what was
+     * talked about, what is pending), stored through `remember` with `conversation`, which is treated as inferred.
      */
     data class Item(
         val id: Long, val text: String, val confirmed: Boolean, val at: Long, val area: Area = Area.of(text),
@@ -25,8 +25,8 @@ object Memory {
         val on: String? = null,
     )
 
-    /** Returns the ZeroClaw category of a profile memory: `profile:<area>:<told|inferred>[:<date>]`. */
-    fun category(item: Item) = "profile:${item.area.name.lowercase()}:${if (item.confirmed) "told" else "inferred"}" + (item.on?.let { ":$it" } ?: "")
+    /** Returns the ZeroClaw category of a memory: `conversation`, or `profile:<area>:<told|inferred>[:<date>]`. */
+    fun category(item: Item) = if (item.conversation) "conversation" else "profile:${item.area.name.lowercase()}:${if (item.confirmed) "told" else "inferred"}" + (item.on?.let { ":$it" } ?: "")
 
     /** Converts a ZeroClaw memory entry to an [Item]: profile entries are decoded from their category, any other is a conversation memory. */
     fun fromStore(key: String, content: String, category: String, at: Long): Item {
@@ -108,12 +108,26 @@ object Memory {
     /** Whether memories previously kept only on the phone have been migrated to ZeroClaw. */
     @Volatile var migrated = false
 
-    /** Replaces the local copy with the list currently held by ZeroClaw. */
+    /**
+     * Replaces the local copy with the list currently held by ZeroClaw. Inferences without a date not heard for
+     * [STALE_DAYS] are forgotten, and the list is capped at [MAX]; both are forgotten in ZeroClaw too ([onDrop]).
+     */
     @Synchronized
-    fun replace(list: List<Item>) {
+    fun replace(list: List<Item>, now: Long = System.currentTimeMillis()) {
+        val (stale, kept) = list.partition { !it.confirmed && it.on == null && now - it.at > STALE_DAYS * 86_400_000L }
         items.clear()
-        items += list.sortedBy { it.at }
+        items += kept.sortedBy { it.at }
+        val gone = stale + cap()
         save()
+        gone.forEach(onDrop)
+    }
+
+    /** Removes and returns the items above [MAX]: the oldest inferences without a date first, then the oldest of the rest. */
+    private fun cap(except: Item? = null): List<Item> {
+        val over = items.size - MAX
+        if (over <= 0) return emptyList()
+        return items.filter { it !== except }.sortedWith(compareBy({ it.confirmed || it.on != null }, { it.at })).take(over)
+            .also { items.removeAll(it.toSet()) }
     }
 
     @Synchronized
@@ -148,38 +162,60 @@ object Memory {
         onChange()
     }
 
-    /** Stores [text]; a duplicate (after normalization) updates the existing item, and confirming it turns an inference into a fact. */
+    /**
+     * Stores [text]; a duplicate (after normalization) updates the existing item, and confirming it turns an inference
+     * into a fact. [replaces] names an earlier memory this one updates (matched like [forget]): it is forgotten, unless
+     * the owner told it and this one is only inferred, in which case both stay. [conversation] stores a thread of the
+     * conversation rather than a profile fact, always as inferred.
+     */
     @Synchronized
-    fun remember(text: String, confirmed: Boolean, now: Long = System.currentTimeMillis(), area: Area? = null, on: String? = null): String {
+    fun remember(
+        text: String, confirmed: Boolean, now: Long = System.currentTimeMillis(), area: Area? = null, on: String? = null,
+        replaces: String? = null, conversation: Boolean = false,
+    ): String {
         val clean = text.trim().removeSuffix(".")
         if (clean.isEmpty()) return "Nothing to remember."
         if (!learning) return "The owner paused learning: nothing was saved."
+        val told = confirmed && !conversation
+        val old = replaces?.takeIf { it.isNotBlank() }?.let(::matching).orEmpty()
+        // A fact the owner told is never replaced by an inference.
+        val replaced = old.takeUnless { !told && it.any { o -> o.confirmed } }.orEmpty()
+        items.removeAll(replaced.toSet())
         val same = items.firstOrNull { Commands.normalize(it.text) == Commands.normalize(clean) }
         val kept = if (same != null) {
-            // A conversation memory stored again is promoted to the profile, keeping its key.
-            same.copy(confirmed = same.confirmed || confirmed, at = now, area = area ?: same.area, conversation = false, on = on ?: same.on)
+            // A conversation memory stored again as a fact is promoted to the profile, keeping its key.
+            same.copy(confirmed = same.confirmed || told, at = now, area = area ?: same.area, conversation = same.conversation && conversation, on = on ?: same.on)
                 .also { items[items.indexOf(same)] = it }
         } else {
-            Item(now, clean, confirmed, now, area ?: Area.of(clean), on = on).also { items += it }
+            Item(now, clean, told, now, area ?: Area.of(clean), if (conversation) "conversation-$now" else "profile-$now", conversation, on).also { items += it }
         }
-        // Only the local copy is capped at [MAX]; ZeroClaw keeps everything, including the agent's own entries.
-        while (items.size > MAX) items.removeAt(0)
+        val gone = replaced + cap(except = kept)
         save()
+        gone.forEach(onDrop)
         onPut(kept)
-        return if (confirmed) "Remembered: $clean." else "Remembered, as something you inferred: $clean."
+        return (if (told) "Remembered: $clean." else "Remembered, as something you inferred: $clean.") + when {
+            replaces.isNullOrBlank() -> ""
+            old.isEmpty() -> " Nothing matched \"$replaces\" to replace: say the earlier memory more exactly."
+            replaced.isEmpty() -> " The owner told you \"${old.joinToString("; ") { it.text }}\": kept too. Ask the owner which is right."
+            else -> " It replaces: ${replaced.joinToString("; ") { it.text }}."
+        }
     }
 
     /**
-     * Deletes the memories matching [text]: an exact match, or else those containing it when [text] has at least
-     * [MIN_FORGET] characters and matches at most [MAX_FORGET] items. Returns the number deleted (0 when too vague).
+     * The memories [text] names: an exact match, or else those containing it when [text] has at least [MIN_FORGET]
+     * characters and matches at most [MAX_FORGET] items; none when too vague.
      */
-    @Synchronized
-    fun forget(text: String): Int {
+    private fun matching(text: String): List<Item> {
         val n = Commands.normalize(text)
-        val exact = items.filter { Commands.normalize(it.text) == n }
-        val gone = exact.ifEmpty {
+        return items.filter { Commands.normalize(it.text) == n }.ifEmpty {
             items.filter { n.length >= MIN_FORGET && n in Commands.normalize(it.text) }.takeIf { it.size <= MAX_FORGET }.orEmpty()
         }
+    }
+
+    /** Deletes the memories [text] names ([matching]). Returns the number deleted (0 when too vague). */
+    @Synchronized
+    fun forget(text: String): Int {
+        val gone = matching(text)
         items.removeAll(gone.toSet())
         if (gone.isNotEmpty()) save()
         gone.forEach(onDrop)
@@ -249,6 +285,9 @@ object Memory {
 
     /** Days without a refresh after which a memory is presented as uncertain. */
     const val FADE_DAYS = 180
+
+    /** Days without a refresh after which an inference without a date is forgotten at the next sync; told facts stay. */
+    const val STALE_DAYS = 180
 
     /** Minimum query length for a partial-match forget; shorter queries only delete exact matches. */
     const val MIN_FORGET = 4

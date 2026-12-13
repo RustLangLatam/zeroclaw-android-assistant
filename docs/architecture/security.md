@@ -270,8 +270,8 @@ Internal tools (device controls, reminders, memory, following a topic) are `ACT`
 All agents run at `level = "supervised"` with `auto_approve` equal to `allowed_tools`: ZeroClaw never
 asks for any of them, because the app's policy is the gate. That holds for the MCP tools only.
 ZeroClaw's native tools on the owner agent (`web_search_tool`, `web_fetch` with `allowed_domains`
-limited to news and reference sites, `calculator`, `memory_store`, `memory_recall`, `memory_forget`,
-and `email_search`, `email_read` when an account is connected) are auto-approved and never reach the
+limited to news and reference sites, `calculator`, `memory_recall` (read only: memory is written through the MCP `remember` and
+`forget`, [ADR-0034](../adr/0034-memory-written-only-through-the-policy.md)), and `email_search`, `email_read` when an account is connected) are auto-approved and never reach the
 app. Connected email channels run with `observer_mode = true`: they read but never answer.
 
 ## Loopback exposure

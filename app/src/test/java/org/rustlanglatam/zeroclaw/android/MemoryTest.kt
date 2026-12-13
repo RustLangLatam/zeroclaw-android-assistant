@@ -15,6 +15,7 @@ class MemoryTest {
         file = File.createTempFile("memory", ".json").apply { delete() }
         Memory.load(file)
         Memory.learning = true
+        Memory.onDrop = {}
     }
 
     @Test
@@ -116,5 +117,70 @@ class MemoryTest {
         assertEquals(true, talk.conversation)
         assertEquals("pending_call", talk.key)
         assertEquals(Memory.Area.WORK, talk.area)
+    }
+
+    @Test
+    fun aNewFactReplacesTheOldOneAlsoInZeroClaw() {
+        Memory.remember("Vive en Lima", confirmed = true)
+        val dropped = mutableListOf<String>()
+        Memory.onDrop = { dropped += it.text }
+        val answer = Memory.remember("Vive en Bogotá", confirmed = true, replaces = "vive en lima")
+        assertEquals(listOf("Vive en Bogotá"), Memory.items.map { it.text })
+        assertEquals(listOf("Vive en Lima"), dropped)
+        assertTrue(answer, "It replaces: Vive en Lima" in answer)
+    }
+
+    @Test
+    fun whatTheOwnerToldIsNotReplacedByAnInference() {
+        Memory.remember("Trabaja en un banco", confirmed = true)
+        val answer = Memory.remember("Trabaja en una escuela", confirmed = false, replaces = "trabaja en un banco")
+        assertEquals(listOf("Trabaja en un banco" to true, "Trabaja en una escuela" to false), Memory.items.map { it.text to it.confirmed })
+        assertTrue(answer, "Ask the owner which is right" in answer)
+        // An inference is replaced by another inference.
+        Memory.remember("Suele correr los lunes", confirmed = false)
+        Memory.remember("Suele correr los martes", confirmed = false, replaces = "correr los lunes")
+        assertTrue(Memory.items.none { it.text == "Suele correr los lunes" })
+    }
+
+    @Test
+    fun aConversationThreadIsKeptApartAndAlwaysInferred() {
+        Memory.remember("Quedó en contarme cómo le fue con Laura", confirmed = true, conversation = true)
+        val item = Memory.items.single()
+        assertTrue(item.conversation)
+        assertEquals(false, item.confirmed)
+        assertEquals("conversation", Memory.category(item))
+        assertTrue(item.key.startsWith("conversation-"))
+        assertEquals("You do not know anything about the owner yet.", Memory.describe())
+    }
+
+    @Test
+    fun theCapHoldsAfterASyncAndDropsOldInferencesFirst() {
+        val dropped = mutableListOf<Memory.Item>()
+        Memory.onDrop = { dropped += it }
+        val now = 1_000_000L
+        val told = (1..150).map { Memory.Item(it.toLong(), "Hecho $it", true, now + it) }
+        val guesses = (1..60).map { Memory.Item(1000L + it, "Idea $it", false, now + 1000 + it) }
+        Memory.replace(told + guesses, now = now + 5000)
+        assertEquals(200, Memory.items.size)
+        assertEquals((1..10).map { "Idea $it" }, dropped.map { it.text })
+        assertTrue(Memory.items.count { it.confirmed } == 150)
+    }
+
+    @Test
+    fun oldInferencesAreForgottenAtSyncButToldFactsStay() {
+        val day = 86_400_000L
+        val now = (Memory.STALE_DAYS + 10) * day
+        val dropped = mutableListOf<String>()
+        Memory.onDrop = { dropped += it.text }
+        Memory.replace(listOf(
+            Memory.Item(1, "Trabaja en un banco", true, 0),
+            Memory.Item(2, "Suele trabajar tarde", false, 0),
+            Memory.Item(3, "Hablamos del viaje a Cusco", false, 0, conversation = true, key = "pending_trip"),
+            Memory.Item(4, "Cumpleaños de Ana", false, 0, on = "05-12"),
+            Memory.Item(5, "Le gusta el jazz", false, now - day),
+        ), now = now)
+        assertEquals(listOf("Suele trabajar tarde", "Hablamos del viaje a Cusco"), dropped)
+        assertEquals(listOf("Trabaja en un banco", "Cumpleaños de Ana", "Le gusta el jazz"), Memory.items.map { it.text })
+        assertTrue(Memory.describe(now).substringAfter("Unsure now").contains("Trabaja en un banco"))
     }
 }
