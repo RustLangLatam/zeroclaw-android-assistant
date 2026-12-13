@@ -58,8 +58,9 @@ class PhoneNews(context: Context) {
         val seen = runCatching { fetch(query) }.getOrDefault(emptyList()).map { it.link }
         val t = News.Topic((list.maxOfOrNull { it.id } ?: 0) + 1, query.trim(), if (everyHours != null) null else time ?: "08:00", everyHours, seen)
         saveTopics(list + t)
-        // A followed topic is also an owner interest in Memory.
-        Memory.remember("Interested in ${query.trim()}", confirmed = true, area = Memory.Area.INTERESTS)
+        // A followed topic is also an owner interest in Memory: told, unless this turn read third-party content, which
+        // could have suggested the topic (the same rule as the remember tool).
+        Memory.remember("Interested in ${query.trim()}", confirmed = !Guard.heardOthers, area = Memory.Area.INTERESTS)
         schedule(t)
         scheduleWatch(t)
         return t
