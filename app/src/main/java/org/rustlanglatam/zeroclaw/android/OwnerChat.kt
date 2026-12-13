@@ -79,7 +79,9 @@ object OwnerChat {
     @Volatile var lastWords = ""
 
     /** The owner's message whose answer is still to be checked by [Promises]; checked at most once per message. */
-    @Volatile private var asked: String? = null
+    /** The owner's message whose turn is in progress; `null` between turns and in turns the app started. */
+    @Volatile var asked: String? = null
+        private set
 
     /**
      * Lines exchanged while offline (the owner's messages and the answers from the local model or the app), appended to

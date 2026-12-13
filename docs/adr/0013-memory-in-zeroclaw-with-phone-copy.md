@@ -22,4 +22,7 @@ Third-party turns recall nothing (`memory_recall_limit = 0`) and conversations a
 ## Consequences
 
 - Good: ZeroClaw's recall works on the profile; one place to delete from.
-- Bad: two stores to keep in step; writes made while the gateway is down are lost.
+- Bad: two stores to keep in step; writes made while the gateway is down are queued on the phone
+  (`memory-pending.txt`) and sent before the next sync.
+- Since [ADR-0034](0034-memory-written-only-through-the-policy.md), the agent writes memory only through
+  the app's `remember` and `forget` tools, not ZeroClaw's `memory_store` and `memory_forget`.

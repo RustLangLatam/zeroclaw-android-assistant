@@ -62,7 +62,7 @@ object PhoneMemory {
     /** Sends [op]; returns `false` when it failed and must stay pending. */
     private suspend fun send(client: Client, op: Pending.Op): Boolean = runCatching {
         when (op.kind) {
-            Pending.STORE -> Memory.items.firstOrNull { it.key == op.key }?.let { client.memory.store(it.key, it.text, Memory.category(it), AGENT) }
+            Pending.STORE -> Memory.items.firstOrNull { it.key == op.key }?.let { client.memory.store(it.key, Memory.content(it), Memory.category(it), AGENT) }
                 ?: Notes.current().firstOrNull { it.key == op.key }?.let { client.memory.store(it.key, Notes.content(it), Notes.CATEGORY, AGENT) }
                 ?: Lists.all().firstOrNull { it.key == op.key }?.let { client.memory.store(it.key, Lists.content(it), Lists.CATEGORY, AGENT) }
             else -> client.memory.forget(op.key, AGENT)
@@ -82,7 +82,7 @@ object PhoneMemory {
                 // Pending operations go first: the read below replaces the local copy.
                 keep(context, pending(context).filterNot { send(client, it) })
                 if (!Memory.migrated) {
-                    Memory.items.filterNot { it.conversation }.forEach { client.memory.store(it.key, it.text, Memory.category(it), AGENT) }
+                    Memory.items.filterNot { it.conversation }.forEach { client.memory.store(it.key, Memory.content(it), Memory.category(it), AGENT) }
                     Memory.migrated = true
                 }
                 val entries = client.memory.search(MemorySearch(agent = AGENT))

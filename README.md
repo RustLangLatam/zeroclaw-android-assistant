@@ -361,6 +361,12 @@ grouped by area: about the owner, people, work, health, tastes, routine, interes
 correct or delete any entry or pause learning. Memory is stored in ZeroClaw's owner memory, with a sealed copy on the
 phone ([docs/specs/memory.md](docs/specs/memory.md)).
 
+It is a memory of separate facts, not the conversation history or a running summary. Each fact keeps where it came
+from (told or inferred, and the owner's own words), what it said before when something changed ("lives in Bogotá",
+before: "lives in Lima", until the day it changed), and links to the facts it belongs with (a sister and the gifts
+she likes). One fact can be corrected or forgotten without rewriting the rest, and asking about a topic brings that
+fact and what is linked to it rather than everything ([ADR-0035](docs/adr/0035-memory-of-linked-facts-with-history-and-source.md)).
+
 The captures show a few days of use with the example owner, Milton: an architect in Valencia with his own studio, a
 sister (Ana) and her children, a project partner (Laura), a penicillin allergy, a morning run, Monday meetings. Each
 area shows how much the assistant knows; each entry names its area and whether it was told or inferred.
