@@ -183,4 +183,54 @@ class MemoryTest {
         assertEquals(listOf("Trabaja en un banco", "Cumpleaños de Ana", "Le gusta el jazz"), Memory.items.map { it.text })
         assertTrue(Memory.describe(now).substringAfter("Unsure now").contains("Trabaja en un banco"))
     }
+
+    @Test
+    fun aReplacedMemoryStaysAsAnEarlierVersion() {
+        Memory.remember("Vive en Lima", confirmed = true, now = 0)
+        Memory.remember("Vive en Bogotá", confirmed = true, now = 1, replaces = "Vive en Lima", from = "Me mudé a Bogotá")
+        val only = Memory.items.single()
+        assertEquals("Vive en Bogotá", only.text)
+        assertTrue(only.was.toString(), only.was.single().startsWith("Vive en Lima (until "))
+        assertEquals("Me mudé a Bogotá", only.from)
+        val recalled = Memory.recall("Lima")
+        assertTrue(recalled, "before: Vive en Lima" in recalled && "from the owner's words: \"Me mudé a Bogotá\"" in recalled)
+    }
+
+    @Test
+    fun recallBringsLinkedMemories() {
+        Memory.remember("Su hermana se llama Ana", confirmed = true, now = 0)
+        Memory.remember("Le regala libros por su cumpleaños", confirmed = false, now = 1, related = "hermana se llama Ana")
+        Memory.remember("Trabaja en un banco", confirmed = true, now = 2)
+        val recalled = Memory.recall("libros")
+        assertTrue(recalled, recalled.startsWith("About \"libros\":\n- Le regala libros"))
+        assertTrue(recalled, recalled.substringAfter("Related:").contains("Su hermana se llama Ana"))
+        assertTrue(recalled, "banco" !in recalled)
+        // Links count in both directions.
+        assertTrue(Memory.recall("hermana").substringAfter("Related:").contains("Le regala libros"))
+    }
+
+    @Test
+    fun recallWithoutATopicIsTheWholeProfile() {
+        Memory.remember("Trabaja en un banco", confirmed = true)
+        assertEquals(Memory.describe(), Memory.recall(null))
+        assertEquals("Nothing remembered about \"jazz\".", Memory.recall("jazz"))
+    }
+
+    @Test
+    fun historySourceAndLinksSurviveASync() {
+        val item = Memory.Item(5, "Vive en Bogotá", true, 0, Memory.Area.PLACES, was = listOf("Vive en Lima (until 2026-12-13)"),
+            from = "Me mudé a Bogotá", links = listOf("profile-1", "profile-2"))
+        val back = Memory.fromStore(item.key, Memory.content(item), Memory.category(item), 0)
+        assertEquals(item, back)
+        // Text over several lines, as conversation threads may be, is kept whole.
+        assertEquals("Hablamos del viaje\nQueda pendiente el hotel", Memory.fromStore("k", "Hablamos del viaje\nQueda pendiente el hotel", "conversation", 0).text)
+    }
+
+    @Test
+    fun aSourceOverSeveralLinesStaysOneLine() {
+        Memory.remember("Vive en Bogotá", confirmed = true, from = "Me mudé\na Bogotá")
+        val item = Memory.items.single()
+        assertEquals("Me mudé a Bogotá", item.from)
+        assertEquals(item, Memory.fromStore(item.key, Memory.content(item), Memory.category(item), item.at))
+    }
 }

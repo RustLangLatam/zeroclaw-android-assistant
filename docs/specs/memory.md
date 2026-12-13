@@ -32,9 +32,9 @@ MCP tools, owner endpoint only (`/mcp/owner`), all through `Guard.gated(…, Cap
 
 | Tool | Args | Does | Returns |
 |---|---|---|---|
-| `remember` | `text`, `confirmed` (required), `area`, `date`, `replaces`, `conversation` (optional) | `Memory.remember(text, told, area = Area.named(area), on = Empathy.Moments.day(date), replaces, conversation)`; `told = confirmed && !conversation && !Guard.heardOthers`; a told memory is shown to the owner (`Guard.onNotify`) | `Remembered: …` / `Remembered, as something you inferred: …` / `The owner paused learning: nothing was saved.` / `Nothing to remember.`; with `replaces`, what it replaced, that nothing matched, or that a told fact was kept; when `confirmed` was ignored, a note asking the agent to have the owner confirm it |
+| `remember` | `text`, `confirmed` (required), `area`, `date`, `replaces`, `conversation`, `related` (optional) | `Memory.remember(text, told, area = Area.named(area), on = Empathy.Moments.day(date), replaces, conversation, from = OwnerChat.asked, related)`; the source is the owner's message of the turn in progress, taken by the app, never by the model; `told = confirmed && !conversation && !Guard.heardOthers`; a told memory is shown to the owner (`Guard.onNotify`) | `Remembered: …` / `Remembered, as something you inferred: …` / `The owner paused learning: nothing was saved.` / `Nothing to remember.`; with `replaces`, what it replaced, that nothing matched, or that a told fact was kept; when `confirmed` was ignored, a note asking the agent to have the owner confirm it |
 | `forget` | `text` | `Memory.forget(text)` | `Forgot N memories.` or, when too vague, a request to be more exact |
-| `recall` | — | `Memory.describe()` | profile by area, facts and inferences apart |
+| `recall` | `about` (optional) | `Memory.recall(about)` | with `about`: the memories sharing a word of it (text or earlier version, up to `MAX_RECALL = 12`, newest first), each with its earlier versions and source, then `Related:` the memories linked to them in either direction (one step); without it: `Memory.describe()`, the profile by area |
 | `how_well_i_know_you` | — | `Memory.profile()` | per area: depth, told/inferred counts, the gaps (never health), how to say it |
 | `set_address` | `form` (masculine, feminine, neutral) | `Policy.address = form`, `Guard.save()`, `writeIdentity` | `Saved. From now on address <owner> …`; unknown form → the three options |
 
@@ -59,7 +59,7 @@ Other entry points:
 | Form of address | by voice `set_address`; asked by the agent at the first greeting; `policy.json` `address` | none until asked |
 | Area and date of a memory | `remember` arguments `area`, `date`; area keywords in `assets/lexicon.json` `memory.area.*`, `memory.area_name.mood` | area guessed from the text |
 | Style cues | `assets/lexicon.json` `empathy.cue.*`; threshold `Empathy.Style.SEEN = 3` | — |
-| Limits | constants `Memory.MAX = 200`, `MIN_FORGET = 4`, `MAX_FORGET = 3`, `FADE_DAYS = 180`, `STALE_DAYS = 180`, `MOOD_DAYS = 14`; reflection weekly, moments every 6 h | — |
+| Limits | constants `Memory.MAX = 200`, `MAX_WAS = 3`, `MAX_FROM = 200`, `MAX_RECALL = 12`, `MIN_FORGET = 4`, `MAX_FORGET = 3`, `FADE_DAYS = 180`, `STALE_DAYS = 180`, `MOOD_DAYS = 14`; reflection weekly, moments every 6 h | — |
 | ZeroClaw memory | written by the app into `zeroclaw.toml` (above); not a `local.properties` key | — |
 | Android permissions | none | — |
 
@@ -67,8 +67,8 @@ Other entry points:
 
 | Where | What | Format |
 |---|---|---|
-| `files/memory.json` (sealed, [ADR-0023](../adr/0023-app-files-sealed-to-the-phone.md); `Guard.load` → `Memory.load`) | phone copy | `{learning, migrated, items: [{id, text, confirmed, at, area, key, conversation, on}]}` |
-| ZeroClaw memory, agent `owner` | source of truth | key `profile-<id>`, content = text, category `profile:<area>:told` or `profile:<area>:inferred`, plus `:<on>` when dated (`Memory.category`) |
+| `files/memory.json` (sealed, [ADR-0023](../adr/0023-app-files-sealed-to-the-phone.md); `Guard.load` → `Memory.load`) | phone copy | `{learning, migrated, items: [{id, text, confirmed, at, area, key, conversation, on, was, from, links}]}` |
+| ZeroClaw memory, agent `owner` | source of truth | key `profile-<id>`, content = text, then `was: <earlier text> (until <date>)` per earlier version, `from: <owner's words>`, `see: <key> <key>…` (`Memory.content`; `fromStore` reads the lines back, older one-line entries have none), category `profile:<area>:told` or `profile:<area>:inferred`, plus `:<on>` when dated (`Memory.category`) |
 | ZeroClaw memory, agent `owner`, conversation threads | `remember` with `conversation=true` | key `conversation-<id>`, category `conversation`; any other key and category (older entries) is also read back as `conversation = true`, inferred; categories `widget` and `list` belong to `Notes` and `Lists` |
 | `files/memory-pending.txt` (sealed) | operations not yet delivered | one `store <key>` or `forget <key>` per line; the last operation per key wins (`PhoneMemory.Pending`) |
 | `files/zeroclaw/agents/owner/workspace/USER.md` | persona | address + `Memory.describe()` |
@@ -101,7 +101,12 @@ count as inferred). `0` NONE, `< 5` LITTLE, `< 12` SOME, else WELL.
    memory is never told.
 2. `replaces` given: the memories it names, matched like `forget(text)`. If any of them was told and
    the new one is not, none is removed (the new one is still stored, as inferred, and the agent is
-   told to ask the owner); otherwise they are removed and forgotten in ZeroClaw.
+   told to ask the owner); otherwise they are removed and forgotten in ZeroClaw, and the new memory
+   keeps their text in `was` with the day they stopped holding (`<text> (until YYYY-MM-DD)`, their own
+   earlier versions first, the last `MAX_WAS = 3`), and their links.
+   `related` given: each `;`-separated part is matched like `forget(text)` and the matches' keys join
+   `links` (never the memory's own key). `from` (the owner's words, up to `MAX_FROM` characters)
+   replaces the source when given.
 3. Same normalized text exists → update it: `confirmed = old || new`, `at = now`, area and date if
    given; a conversation memory said again as a profile fact joins the profile under its key.
 4. Else a new `Item(now, …)`, key `profile-<now>` or `conversation-<now>`.
@@ -111,6 +116,12 @@ count as inferred). `0` NONE, `< 5` LITTLE, `< 12` SOME, else WELL.
 **Cap**: above 200 items, the oldest inferences without a date go first, then the oldest of the
 rest. Applied on `remember` and on every sync; removed items are forgotten in ZeroClaw too, so the
 next sync does not bring them back.
+
+**Kind of memory** ([ADR-0035](../adr/0035-memory-of-linked-facts-with-history-and-source.md)):
+a semantic memory of atomic facts, each with its provenance (told or inferred, the owner's words),
+validity in time (earlier versions with the day they stopped holding) and links to related facts.
+Not the conversation history and not a running summary: one fact is updated, linked or forgotten
+without rewriting the rest, and a recall by topic returns only what it touches plus one step of links.
 
 **`forget(text)`**: an exact normalized match, else every item whose normalized text contains the
 argument when it has at least `MIN_FORGET = 4` characters and matches at most `MAX_FORGET = 3`

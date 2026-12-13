@@ -889,7 +889,9 @@ class AssistantService : Service() {
                     interrogation, never about health unless they bring it up. Save what they tell you (remember).
                     The owner's profile goes in remember; the threads of your conversations (what you talked about,
                     what is pending) too, with conversation=true; memory_recall finds both. When something new
-                    updates what you knew (they moved, changed jobs), pass the earlier memory in replaces.
+                    updates what you knew (they moved, changed jobs), pass the earlier memory in replaces. When it
+                    belongs with something you know (a person, a goal), name it in related. Before relying on an
+                    old or inferred memory, recall it with about: you get its earlier versions and the owner's words.
                     The phone's controls: when $owner asks for one ("turn the brightness down", "airplane mode", "turn off bluetooth"), use
                     device_setting at once and say what changed in a few words; where Android only lets the owner switch it, its
                     panel is already open for them.

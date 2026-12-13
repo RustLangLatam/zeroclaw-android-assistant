@@ -965,6 +965,7 @@ class PhoneMcp(private val context: Context, private val port: Int) {
                     Memory.remember(
                         fact, told, area = Memory.Area.named(args.optString("area")), on = Empathy.Moments.day(args.optString("date")),
                         replaces = args.optString("replaces").ifBlank { null }, conversation = conversation,
+                        from = OwnerChat.asked, related = args.optString("related").ifBlank { null },
                     ).also {
                         if (told) Guard.onNotify(t(R.string.phonemcp_i_ll_remember_x, fact))
                     } + if (claimed && !told) " Kept as inferred, not as something the owner said: this turn read other people's words. Ask the owner to confirm it." else ""
@@ -1183,7 +1184,7 @@ class PhoneMcp(private val context: Context, private val port: Int) {
             }
             },
             "recall" to { principal, args ->
-                Guard.gated(principal, Capability.MEMORY, Policy.OWNER_TARGET, Act.recall()) { Memory.describe() }
+                Guard.gated(principal, Capability.MEMORY, Policy.OWNER_TARGET, Act.recall()) { Memory.recall(args.optString("about").ifBlank { null }) }
             },
             "how_well_i_know_you" to { principal, args ->
                 Guard.gated(principal, Capability.MEMORY, Policy.OWNER_TARGET, Act.recall()) { Memory.profile() }
@@ -1573,9 +1574,11 @@ class PhoneMcp(private val context: Context, private val port: Int) {
                     "replaces: when this updates something you remembered before (they moved, changed jobs), the earlier memory's words, " +
                     "so the old one is forgotten (something the owner told you is only replaced by something they tell you). " +
                     "conversation=true for a thread of your conversations instead (what you talked about, what is pending); " +
-                    "memory_recall finds those. Never passwords, health or money details unless they ask.",
+                    "memory_recall finds those. related: other memories this one belongs with (a person and what you know of them, " +
+                    "a goal and the routine behind it), their words separated by ;, so recalling one brings the others. " +
+                    "Never passwords, health or money details unless they ask.",
                     listOf("text", "confirmed"), "text" to "string", "confirmed" to "boolean", "area" to "string", "date" to "string",
-                    "replaces" to "string", "conversation" to "boolean"),
+                    "replaces" to "string", "conversation" to "boolean", "related" to "string"),
                 tool("forget", "Forget what you remember about something, when the owner asks or corrects you.", listOf("text"), "text" to "string"),
                 tool("device_setting", "Change one of the phone's controls when the owner asks (\"turn the brightness down\", \"airplane mode\", " +
                     "\"turn off bluetooth\", \"volume up\", \"turn on the flashlight\"). setting: brightness, volume, ringer, flashlight, " +
@@ -1629,7 +1632,9 @@ class PhoneMcp(private val context: Context, private val port: Int) {
                     "or \"assistant\" (only you on screen; screens open on request).", listOf("mode"), "mode" to "string"),
                 tool("set_address", "Save how the owner wants you to address them: masculine, feminine or neutral " +
                     "(from what they answered when you asked, or when they tell you to change it).", listOf("form"), "form" to "string"),
-                tool("recall", "What you remember about the owner, by area: what they told you, and what you inferred.", emptyList()),
+                tool("recall", "What you remember about the owner, by area: what they told you, and what you inferred. " +
+                    "about: a topic or a person (\"Ana\", \"work\"), for what you remember of it, what it was before, the owner's " +
+                    "words it came from, and the memories linked to it.", emptyList(), "about" to "string"),
                 tool("how_well_i_know_you", "How well you know the owner, area by area (personal, people, work, health, tastes, routines, " +
                     "interests, goals, places), and where you know little: for \"how well do you know me?\" or to choose a light question to ask.", emptyList()),
             ),

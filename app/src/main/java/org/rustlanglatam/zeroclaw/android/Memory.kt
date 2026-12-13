@@ -23,7 +23,24 @@ object Memory {
         val key: String = "profile-$id", val conversation: Boolean = false,
         /** The date it refers to, if any: `MM-DD` for a yearly date (a birthday) or `YYYY-MM-DD` for a single one. */
         val on: String? = null,
+        /** Earlier versions this memory replaced, oldest first, each with the day it stopped holding (`text (until YYYY-MM-DD)`). */
+        val was: List<String> = emptyList(),
+        /** The owner's own words in the turn it was learned from, so a memory can be checked against its source. */
+        val from: String? = null,
+        /** Keys of related memories (a person and the facts about them, a goal and the routine behind it). */
+        val links: List<String> = emptyList(),
     )
+
+    /**
+     * The entry's content in ZeroClaw: the memory's text, then one line per earlier version (`was:`), the owner's words
+     * (`from:`) and related keys (`see:`), so ZeroClaw's recall returns them together and a sync restores them.
+     */
+    fun content(item: Item) = buildString {
+        append(item.text)
+        item.was.forEach { append("\nwas: ").append(it) }
+        item.from?.let { append("\nfrom: ").append(it) }
+        if (item.links.isNotEmpty()) append("\nsee: ").append(item.links.joinToString(" "))
+    }
 
     /** Returns the ZeroClaw category of a memory: `conversation`, or `profile:<area>:<told|inferred>[:<date>]`. */
     fun category(item: Item) = if (item.conversation) "conversation" else "profile:${item.area.name.lowercase()}:${if (item.confirmed) "told" else "inferred"}" + (item.on?.let { ":$it" } ?: "")
@@ -32,8 +49,13 @@ object Memory {
     fun fromStore(key: String, content: String, category: String, at: Long): Item {
         val parts = category.split(':')
         val id = key.removePrefix("profile-").toLongOrNull() ?: (key.hashCode().toLong() and 0xffffffffL)
-        return if (parts.size in 3..4 && parts[0] == "profile") Item(id, content, parts[2] == "told", at, Area.named(parts[1]) ?: Area.of(content), key, on = parts.getOrNull(3))
-        else Item(id, content, false, at, Area.of(content), key, conversation = true)
+        val lines = content.lines()
+        val (meta, body) = lines.withIndex().partition { (i, l) -> i > 0 && FIELDS.any { l.startsWith("$it: ") } }
+        val text = body.joinToString("\n") { it.value }
+        fun field(name: String) = meta.map { it.value }.filter { it.startsWith("$name: ") }.map { it.removePrefix("$name: ") }
+        val item = if (parts.size in 3..4 && parts[0] == "profile") Item(id, text, parts[2] == "told", at, Area.named(parts[1]) ?: Area.of(text), key, on = parts.getOrNull(3))
+        else Item(id, text, false, at, Area.of(text), key, conversation = true)
+        return item.copy(was = field("was"), from = field("from").firstOrNull(), links = field("see").flatMap { it.split(' ') }.filter { it.isNotBlank() })
     }
 
     /** Life areas a memory can belong to, classified by keyword; knowledge depth is computed per area. [ask] hints, in English for the agent, what to ask about. */
@@ -146,6 +168,7 @@ object Memory {
                 items += Item(
                     id, text, it.getBoolean("confirmed"), it.getLong("at"), Area.named(it.optString("area")) ?: Area.of(text),
                     it.optString("key").ifEmpty { "profile-$id" }, it.optBoolean("conversation", false), it.optString("on").ifEmpty { null },
+                    it.optJSONArray("was").strings(), it.optString("from").ifEmpty { null }, it.optJSONArray("links").strings(),
                 )
             }
         }
@@ -157,6 +180,7 @@ object Memory {
             JSONObject().put("learning", learning).put("migrated", migrated).put("items", JSONArray(items.map {
                 JSONObject().put("id", it.id).put("text", it.text).put("confirmed", it.confirmed).put("at", it.at).put("area", it.area.name)
                     .put("key", it.key).put("conversation", it.conversation).put("on", it.on ?: "")
+                    .put("was", JSONArray(it.was)).put("from", it.from ?: "").put("links", JSONArray(it.links))
             })).toString(),
         )
         onChange()
@@ -166,12 +190,14 @@ object Memory {
      * Stores [text]; a duplicate (after normalization) updates the existing item, and confirming it turns an inference
      * into a fact. [replaces] names an earlier memory this one updates (matched like [forget]): it is forgotten, unless
      * the owner told it and this one is only inferred, in which case both stay. [conversation] stores a thread of the
-     * conversation rather than a profile fact, always as inferred.
+     * conversation rather than a profile fact, always as inferred. A replaced memory is kept in [Item.was] rather than
+     * lost; [from] is the owner's words in the turn; [related] names other memories to link to (`;`-separated, matched
+     * like [forget]).
      */
     @Synchronized
     fun remember(
         text: String, confirmed: Boolean, now: Long = System.currentTimeMillis(), area: Area? = null, on: String? = null,
-        replaces: String? = null, conversation: Boolean = false,
+        replaces: String? = null, conversation: Boolean = false, from: String? = null, related: String? = null,
     ): String {
         val clean = text.trim().removeSuffix(".")
         if (clean.isEmpty()) return "Nothing to remember."
@@ -181,14 +207,20 @@ object Memory {
         // A fact the owner told is never replaced by an inference.
         val replaced = old.takeUnless { !told && it.any { o -> o.confirmed } }.orEmpty()
         items.removeAll(replaced.toSet())
+        val until = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val history = replaced.flatMap { it.was + "${it.text.oneLine()} (until $until)" }
+        val inherited = replaced.flatMap { it.links }
+        val linked = related.orEmpty().split(';').filter { it.isNotBlank() }.flatMap(::matching).map { it.key }
+        val source = from?.oneLine()?.takeIf { it.isNotEmpty() }?.take(MAX_FROM)
         val same = items.firstOrNull { Commands.normalize(it.text) == Commands.normalize(clean) }
-        val kept = if (same != null) {
+        val base = same ?: Item(now, clean, told, now, area ?: Area.of(clean), if (conversation) "conversation-$now" else "profile-$now", conversation, on)
+        val kept = base.copy(
             // A conversation memory stored again as a fact is promoted to the profile, keeping its key.
-            same.copy(confirmed = same.confirmed || told, at = now, area = area ?: same.area, conversation = same.conversation && conversation, on = on ?: same.on)
-                .also { items[items.indexOf(same)] = it }
-        } else {
-            Item(now, clean, told, now, area ?: Area.of(clean), if (conversation) "conversation-$now" else "profile-$now", conversation, on).also { items += it }
-        }
+            confirmed = base.confirmed || told, at = now, area = area ?: base.area, conversation = base.conversation && conversation, on = on ?: base.on,
+            was = (base.was + history).takeLast(MAX_WAS), from = source ?: base.from,
+            links = (base.links + inherited + linked).distinct().filter { it != base.key && it !in replaced.map { r -> r.key } },
+        )
+        if (same != null) items[items.indexOf(same)] = kept else items += kept
         val gone = replaced + cap(except = kept)
         save()
         gone.forEach(onDrop)
@@ -236,6 +268,25 @@ object Memory {
         save()
     }
 
+    /**
+     * What is remembered about [about]: the memories whose text (or earlier version) shares a word of at least three
+     * letters with it, then the memories linked to them in either direction (one step), each with its earlier versions
+     * and the owner's words it came from. Without [about], the whole profile ([describe]).
+     */
+    fun recall(about: String?, now: Long = System.currentTimeMillis()): String {
+        val words = Commands.normalize(about.orEmpty()).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.toSet()
+        if (words.isEmpty()) return describe(now)
+        fun hits(item: Item) = (listOf(item.text) + item.was).any { t -> Commands.normalize(t).split(Regex("[^\\p{L}\\p{N}]+")).any { it in words } }
+        val found = items.filter(::hits).sortedByDescending { it.at }.take(MAX_RECALL)
+        if (found.isEmpty()) return "Nothing remembered about \"$about\"."
+        val keys = found.map { it.key }.toSet()
+        val near = items.filter { it.key !in keys && (it.key in found.flatMap { f -> f.links } || it.links.any { l -> l in keys }) }
+        fun show(item: Item) = "- ${item.text} (${if (item.confirmed) "told" else "inferred"}, ${item.area.label})" +
+            item.was.joinToString("") { "\n  before: $it" } + (item.from?.let { "\n  from the owner's words: \"$it\"" } ?: "")
+        return "About \"$about\":\n" + found.joinToString("\n", transform = ::show) +
+            (if (near.isEmpty()) "" else "\nRelated:\n" + near.joinToString("\n", transform = ::show))
+    }
+
     /** Builds the memory section of the owner agent's prompt: facts, inferences, stale items and recent moods, grouped by area. */
     fun describe(now: Long = System.currentTimeMillis()): String {
         // Conversation memories are excluded: ZeroClaw's own recall returns them.
@@ -280,6 +331,18 @@ object Memory {
 
     private const val MAX = 200
 
+    /** Metadata lines of an entry's [content] after its text. */
+    private val FIELDS = listOf("was", "from", "see")
+
+    /** Earlier versions kept per memory. */
+    private const val MAX_WAS = 3
+
+    /** Characters of the owner's words kept as a memory's source. */
+    private const val MAX_FROM = 200
+
+    /** Memories a [recall] by topic returns before related ones. */
+    private const val MAX_RECALL = 12
+
     /** Days a mood stays in the agent's prompt. */
     const val MOOD_DAYS = 14
 
@@ -295,3 +358,9 @@ object Memory {
     /** Maximum number of memories a partial-match forget may delete; broader matches delete nothing. */
     const val MAX_FORGET = 3
 }
+
+/** The strings of a JSON array, or none when it is absent. */
+private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+/** The text on one line, so it fits one metadata line of [Memory.content]. */
+private fun String.oneLine() = replace(Regex("\\s+"), " ").trim()
